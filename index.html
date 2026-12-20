@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
 <meta name="robots" content="noindex"><meta name="theme-color" content="#3d0a1a">
-<title>Ruang kode</title>
+<title>Ruang Sorin</title>
 <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital@1&family=Figtree:wght@400;600&display=swap" rel="stylesheet">
 <style>
 * { box-sizing: border-box; margin: 0 }
@@ -33,6 +33,10 @@ input:focus, textarea:focus { outline: none; border-color: #c81e45 }
 .gelembung { align-self: flex-start; max-width: 82%; background: #261c20; padding: 8px 12px; border-radius: 12px; overflow-wrap: anywhere; cursor: pointer }
 .gelembung.saya { align-self: flex-end; background: #5a1628 }
 .gelembung p { white-space: pre-wrap }
+#lampir { background: #261c20 }
+.berkas { cursor: default }
+.berkas button { height: auto; padding: 4px 14px; margin-right: 6px; font-size: .85rem; border-radius: 14px }
+.berkas a { color: #ff9db0; font-size: .9rem }
 blockquote, #kutipan { border-left: 4px solid #c81e45; background: #ffffff0d; padding: 4px 8px; font-size: .85rem }
 small { font-size: .7rem; opacity: .6 }
 #kutipan { display: flex; justify-content: space-between; gap: 8px; margin: 0 12px }
@@ -44,7 +48,7 @@ small { font-size: .7rem; opacity: .6 }
 </head>
 <body>
 <main>
-  <header><h1>Satu kode, satu ruang.</h1><p class="sub">Obrolan terenkripsi. Tidak ada akun, tidak ada riwayat.</p></header>
+  <header><h1>Ruang Sorin</h1><p class="sub">Obrolan terenkripsi. Tidak ada akun, tidak ada riwayat.</p></header>
 
   <section id="depan">
     <button id="buat">Buat ruang baru</button>
@@ -64,6 +68,7 @@ small { font-size: .7rem; opacity: .6 }
     <div id="status"></div>
     <div id="kutipan" hidden><span id="kutipanTeks"></span><button class="pelan" id="batal">Batal</button></div>
     <div class="kirim">
+      <button id="lampir" title="Kirim file" disabled>File</button><input type="file" id="berkas" hidden>
       <textarea id="isi" rows="1" maxlength="2000" placeholder="Tulis di sini"></textarea>
       <button id="tombol" disabled>Kirim</button>
     </div>
@@ -123,9 +128,169 @@ function tambah(m, milikku) {
   $('chat').scrollTop = $('chat').scrollHeight;
 }
 function segarkan() {
-  const sepi = jumlah < 2;
+  const sepi = jumlah < 2, siap = !!dc && dc.readyState === 'open';
   $('tombol').disabled = sepi;
-  $('status').textContent = sepi ? 'Menunggu lawan bicara bergabung. Pesan hanya terkirim saat dua orang online.' : '';
+  $('lampir').disabled = !siap || !!kirimanAktif;
+  $('status').textContent = gagalKirim || (sepi ? 'Menunggu lawan bicara bergabung. Pesan hanya terkirim saat dua orang online.'
+    : gagalP2P ? 'Jalur file gagal tersambung (jaringan mungkin memblokir koneksi langsung). Chat tetap berfungsi.'
+    : (!siap && jumlah === 2) ? 'Menyambungkan jalur file…' : '');
+}
+
+// ---- Jalur langsung (WebRTC) untuk kirim file; sinyal lewat channel yang sama, terenkripsi ----
+const STUN = { iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] };
+const POTONG = 16384, MAKS = 100 * 1024 * 1024;
+let pc = null, dc = null, lawan = '', antri = [], gagalP2P = false, gagalKirim = '';
+let kirimanAktif = null, terimaan = null, rantaiKirim = Promise.resolve(), rantaiTerima = Promise.resolve();
+const ukuran = n => n < 1048576 ? Math.max(1, Math.round(n / 1024)) + ' KB' : (n / 1048576).toFixed(1) + ' MB';
+const tidur = ms => new Promise(r => setTimeout(r, ms));
+
+function catatGalat(t) {
+  gagalKirim = t; segarkan();
+  setTimeout(() => { if (gagalKirim === t) { gagalKirim = ''; segarkan(); } }, 5000);
+}
+function tutupQr() {
+  $('qr').hidden = true; $('qrGambar').replaceChildren(); $('tampilQr').textContent = 'Tampilkan QR';
+}
+function sinyal(obj) {
+  rantaiKirim = rantaiKirim.then(async () => {
+    if (ch) await ch.send({ type: 'broadcast', event: 's', payload: await tutup({ from: saya, ...obj }) });
+  }).catch(() => {});
+}
+function siapkanPc(idLawan, penawar) {
+  tutupP2P(); lawan = idLawan; gagalP2P = false;
+  const p = pc = new RTCPeerConnection(STUN);
+  p.onicecandidate = e => { if (e.candidate && pc === p) sinyal({ k: 'ice', d: e.candidate.toJSON() }); };
+  p.onconnectionstatechange = () => {
+    if (pc !== p) return;
+    if (p.connectionState === 'failed') gagalP2P = true;
+    if (p.connectionState === 'connected') gagalP2P = false;
+    segarkan();
+  };
+  if (penawar) {
+    pasangDc(p.createDataChannel('berkas'));
+    p.createOffer().then(o => p.setLocalDescription(o))
+      .then(() => sinyal({ k: 'offer', d: { type: p.localDescription.type, sdp: p.localDescription.sdp } }))
+      .catch(() => {});
+  } else p.ondatachannel = e => pasangDc(e.channel);
+}
+function mulaiP2P() {
+  const lain = Object.keys(ch.presenceState()).filter(k => k !== saya);
+  if (lain.length !== 1 || (pc && lawan === lain[0])) return;
+  siapkanPc(lain[0], saya < lain[0]);
+}
+function tutupP2P() {
+  const p = pc, d = dc;
+  pc = dc = null; lawan = ''; antri = [];
+  try { d && d.close(); } catch {}
+  try { p && p.close(); } catch {}
+  berhentiBerkas('terputus');
+}
+async function alirAntri() { for (const c of antri.splice(0)) await pc.addIceCandidate(c).catch(() => {}); }
+async function terimaSinyal(payload) {
+  let m; try { m = await buka(payload); } catch { return; }
+  if (!m.from || m.from === saya) return;
+  if (m.k === 'offer') {
+    if (!pc || lawan !== m.from) siapkanPc(m.from, false);
+    await pc.setRemoteDescription(m.d); await alirAntri();
+    await pc.setLocalDescription(await pc.createAnswer());
+    sinyal({ k: 'answer', d: { type: pc.localDescription.type, sdp: pc.localDescription.sdp } });
+  } else if (pc && lawan === m.from) {
+    if (m.k === 'answer') { await pc.setRemoteDescription(m.d); await alirAntri(); }
+    else if (m.k === 'ice') { if (pc.remoteDescription) await pc.addIceCandidate(m.d).catch(() => {}); else antri.push(m.d); }
+  }
+}
+function pasangDc(d) {
+  dc = d; d.binaryType = 'arraybuffer';
+  d.onopen = segarkan;
+  d.onclose = () => { if (dc === d) { dc = null; berhentiBerkas('terputus'); segarkan(); } };
+  d.onmessage = e => {
+    if (typeof e.data !== 'string') return potongan(e.data);
+    try { kendali(JSON.parse(e.data)); } catch {}
+  };
+}
+
+function bubleBerkas(milikku) {
+  const el = document.createElement('div');
+  el.className = 'gelembung berkas' + (milikku ? ' saya' : '');
+  $('chat').append(el);
+  return { set(teks, aksi = [], unduh = null) {
+    el.replaceChildren();
+    const p = document.createElement('p'); p.textContent = teks; el.append(p);
+    if (unduh) { const a = document.createElement('a'); a.href = unduh.url; a.download = unduh.nama; a.textContent = 'Unduh'; el.append(a); }
+    if (aksi.length) {
+      const d = document.createElement('div'); d.style.marginTop = '6px';
+      aksi.forEach(([n, f]) => { const b = document.createElement('button'); b.textContent = n; b.onclick = f; d.append(b); });
+      el.append(d);
+    }
+    $('chat').scrollTop = $('chat').scrollHeight;
+  } };
+}
+function berhentiBerkas(teks) {
+  if (kirimanAktif) { kirimanAktif.b.set(kirimanAktif.f.name + ': ' + teks + '.'); kirimanAktif = null; }
+  if (terimaan) { terimaan.b.set(terimaan.nama + ': ' + teks + '.'); terimaan = null; }
+}
+function kendali(m) {
+  const buka_ = () => dc && dc.readyState === 'open';
+  if (m.t === 'tawar') {
+    const id = m.id, n = Number(m.ukuran) || 0, b = bubleBerkas(false);
+    const nama = String(m.nama).replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').slice(0, 120) || 'berkas';
+    const jawab = ya => { if (buka_()) dc.send(JSON.stringify({ t: ya ? 'ya' : 'tidak', id })); };
+    if (n > MAKS || terimaan) {
+      jawab(false);
+      b.set(nama + ' (' + ukuran(n) + ') ditolak otomatis: ' + (n > MAKS ? 'terlalu besar.' : 'masih menerima file lain.'));
+      return;
+    }
+    b.set('Lawan ingin mengirim ' + nama + ' (' + ukuran(n) + ').', [
+      ['Terima', () => {
+        if (terimaan) return;
+        if (!buka_()) return b.set('Koneksi terputus.');
+        terimaan = { id, nama, n, bagian: [], masuk: 0, pers: -1, b };
+        b.set('Menerima ' + nama + '… 0%'); jawab(true);
+      }],
+      ['Tolak', () => { jawab(false); b.set('Anda menolak ' + nama + '.'); }]
+    ]);
+  } else if (m.t === 'ya' && kirimanAktif && kirimanAktif.id === m.id) alirkan(kirimanAktif);
+  else if (m.t === 'tidak' && kirimanAktif && kirimanAktif.id === m.id) {
+    kirimanAktif.b.set(kirimanAktif.f.name + ' ditolak lawan.'); kirimanAktif = null; segarkan();
+  } else if (m.t === 'selesai' && terimaan && terimaan.id === m.id) {
+    const t = terimaan; terimaan = null;
+    if (t.masuk !== t.n) return t.b.set(t.nama + ' tidak lengkap (' + ukuran(t.masuk) + ' dari ' + ukuran(t.n) + ').');
+    t.b.set(t.nama + ' (' + ukuran(t.n) + ') diterima.', [], { url: URL.createObjectURL(new Blob(t.bagian, { type: 'application/octet-stream' })), nama: t.nama });
+  }
+}
+function potongan(buf) {
+  const t = terimaan; if (!t) return;
+  t.bagian.push(buf); t.masuk += buf.byteLength;
+  const p = t.n ? Math.floor(t.masuk / t.n * 100) : 100;
+  if (p !== t.pers) { t.pers = p; t.b.set('Menerima ' + t.nama + '… ' + p + '%'); }
+}
+function kirimBerkas(f) {
+  if (!dc || dc.readyState !== 'open') return catatGalat('Jalur file belum siap.');
+  if (f.size > MAKS) return catatGalat('File terlalu besar (maksimal ' + ukuran(MAKS) + ').');
+  if (kirimanAktif) return catatGalat('Tunggu file sebelumnya selesai.');
+  const id = Math.random().toString(36).slice(2), b = bubleBerkas(true);
+  kirimanAktif = { id, f, b };
+  b.set('Menunggu ' + f.name + ' diterima lawan…');
+  dc.send(JSON.stringify({ t: 'tawar', id, nama: f.name, ukuran: f.size }));
+  segarkan();
+}
+async function alirkan(k) {
+  const { f, b } = k; let o = 0, pers = -1;
+  try {
+    while (o < f.size) {
+      while (dc && dc.bufferedAmount > 4194304) await tidur(30);
+      if (!dc || dc.readyState !== 'open' || kirimanAktif !== k) throw new Error('terputus');
+      const buf = await f.slice(o, o + POTONG).arrayBuffer();
+      dc.send(buf); o += buf.byteLength;
+      const p = Math.floor(o / f.size * 100);
+      if (p !== pers) { pers = p; b.set('Mengirim ' + f.name + '… ' + p + '%'); }
+    }
+    dc.send(JSON.stringify({ t: 'selesai', id: k.id }));
+    while (dc && dc.bufferedAmount > 0) await tidur(50);
+    if (kirimanAktif === k) b.set(f.name + ' (' + ukuran(f.size) + ') terkirim.');
+  } catch { if (kirimanAktif === k) b.set(f.name + ' gagal terkirim.'); }
+  if (kirimanAktif === k) kirimanAktif = null;
+  segarkan();
 }
 
 async function masuk(mentah) {
@@ -135,8 +300,8 @@ async function masuk(mentah) {
   $('buat').disabled = $('gabung').disabled = true;
   try {
     const nama = await turunkan(kode);
-    if (ch) await sb.removeChannel(ch);
-    kodeAktif = kode; jumlah = 1;
+    tutupP2P(); if (ch) await sb.removeChannel(ch);
+    kodeAktif = kode; jumlah = 1; gagalKirim = '';
     history.replaceState(null, '', '#' + cantik(kode));
     $('kode').textContent = cantik(kode);
     $('chat').replaceChildren(); setKutip();
@@ -146,7 +311,13 @@ async function masuk(mentah) {
     ch.on('broadcast', { event: 'p' }, async ({ payload }) => {
       try { tambah(await buka(payload), false); } catch {}
     });
-    ch.on('presence', { event: 'sync' }, () => { jumlah = Object.keys(ch.presenceState()).length; segarkan(); });
+    ch.on('broadcast', { event: 's' }, ({ payload }) => { rantaiTerima = rantaiTerima.then(() => terimaSinyal(payload)).catch(() => {}); });
+    ch.on('presence', { event: 'sync' }, () => {
+      const lama = jumlah; jumlah = Object.keys(ch.presenceState()).length;
+      if (lama < 2 && jumlah >= 2) tutupQr();
+      mulaiP2P(); segarkan();
+    });
+    ch.on('presence', { event: 'leave' }, ({ key }) => { if (key === lawan) { tutupP2P(); segarkan(); } });
     ch.subscribe(async s => {
       if (s === 'SUBSCRIBED') await ch.track({ t: Date.now() });
       else if (s === 'CHANNEL_ERROR' || s === 'TIMED_OUT') $('status').textContent = 'Koneksi bermasalah. Muat ulang halaman.';
@@ -157,10 +328,10 @@ async function masuk(mentah) {
   $('buat').disabled = $('gabung').disabled = false;
 }
 async function keluar() {
-  if (ch) await sb.removeChannel(ch);
+  tutupP2P(); if (ch) await sb.removeChannel(ch);
   ch = null; kunci = null; kodeAktif = '';
   history.replaceState(null, '', location.pathname);
-  $('ruang').hidden = true; $('qr').hidden = true; $('qrGambar').replaceChildren(); $('tampilQr').textContent = 'Tampilkan QR'; $('depan').hidden = false; $('masukKode').value = '';
+  $('ruang').hidden = true; tutupQr(); $('depan').hidden = false; $('masukKode').value = '';
 }
 
 async function kirim() {
@@ -171,9 +342,9 @@ async function kirim() {
   try {
     const hasil = await ch.send({ type: 'broadcast', event: 'p', payload: await tutup(m) });
     if (hasil !== 'ok') throw new Error('server menolak');
-    tambah(m, true);
+    tambah(m, true); gagalKirim = '';
     $('isi').value = ''; setKutip();
-  } catch (e) { $('status').textContent = 'Belum terkirim: ' + e.message; return; }
+  } catch (e) { catatGalat('Belum terkirim: ' + e.message); }
   finally { segarkan(); }
 }
 
@@ -182,14 +353,13 @@ $('gabung').onclick = () => masuk($('masukKode').value);
 $('masukKode').onkeydown = e => { if (e.key === 'Enter') $('gabung').click(); };
 $('keluar').onclick = keluar;
 $('tampilQr').onclick = () => {
-  const buka = $('qr').hidden;
-  if (buka) {
-    const q = qrcode(0, 'M'); q.addData(location.href); q.make();
-    $('qrGambar').innerHTML = q.createSvgTag({ scalable: true, cellSize: 4, margin: 2 });
-  } else $('qrGambar').replaceChildren();
-  $('qr').hidden = !buka;
-  $('tampilQr').textContent = buka ? 'Sembunyikan QR' : 'Tampilkan QR';
+  if (!$('qr').hidden) return tutupQr();
+  const q = qrcode(0, 'M'); q.addData(location.href); q.make();
+  $('qrGambar').innerHTML = q.createSvgTag({ scalable: true, cellSize: 4, margin: 2 });
+  $('qr').hidden = false; $('tampilQr').textContent = 'Sembunyikan QR';
 };
+$('lampir').onclick = () => $('berkas').click();
+$('berkas').onchange = e => { const f = e.target.files[0]; e.target.value = ''; if (f) kirimBerkas(f); };
 $('batal').onclick = () => setKutip();
 $('tombol').onclick = kirim;
 $('isi').onkeydown = e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); kirim(); } };
