@@ -41,6 +41,7 @@ input:focus, textarea:focus { outline: none; border-color: #c81e45 }
 .berkas a { color: #ff9db0; font-size: .9rem }
 blockquote, #kutipan { border-left: 4px solid #c81e45; background: #ffffff0d; padding: 4px 8px; font-size: .85rem }
 small { font-size: .7rem; opacity: .6 }
+.nama { font-size: .75rem; font-weight: 600; opacity: .85; margin-bottom: 2px }
 #kutipan { display: flex; justify-content: space-between; gap: 8px; margin: 0 12px }
 #status { padding: 4px 12px; font-size: .85rem; color: #ff9db0 }
 .kirim { display: flex; gap: 8px; padding: 10px; align-items: flex-end }
@@ -53,6 +54,7 @@ small { font-size: .7rem; opacity: .6 }
   <header><h1>Ruang Sorin</h1><p class="sub">Obrolan terenkripsi. Tidak ada akun, tidak ada riwayat.</p></header>
 
   <section id="depan">
+    <input id="namaku" maxlength="20" placeholder="Nama panggilan (opsional)" autocomplete="off">
     <button id="buat">Buat ruang baru</button>
     <p class="atau">atau masuk dengan kode</p>
     <input id="masukKode" placeholder="xxxx-xxxx-xxxx" autocomplete="off" autocapitalize="off" spellcheck="false">
@@ -122,6 +124,8 @@ function tambah(m, milikku) {
   const el = document.createElement('div');
   el.className = 'gelembung' + (milikku ? ' saya' : '');
   const buat = (tag, teks) => { const x = document.createElement(tag); x.textContent = teks; el.append(x); };
+  if (!milikku && Number.isInteger(m.c) && WARNA[m.c]) el.style.background = WARNA[m.c];
+  if (!milikku && m.n) { buat('div', String(m.n).slice(0, 20)); el.lastChild.className = 'nama'; }
   if (m.q) buat('blockquote', m.q);
   buat('p', m.t);
   buat('small', new Date(m.w).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' }));
@@ -135,7 +139,7 @@ function segarkan() {
   $('lampir').disabled = !siap || !!kirimanAktif;
   $('status').textContent = gagalKirim || (sepi ? 'Menunggu lawan bicara bergabung. Pesan hanya terkirim saat dua orang online.'
     : gagalP2P ? 'Jalur file gagal tersambung (jaringan mungkin memblokir koneksi langsung). Chat tetap berfungsi.'
-    : (!siap && jumlah === 2) ? 'Menyambungkan jalur file…' : '');
+    : (!siap && jumlah === 2) ? 'Menyambungkan jalur file…' : daftarOnline());
 }
 
 // ---- Jalur langsung (WebRTC) untuk kirim file; sinyal lewat channel yang sama, terenkripsi ----
@@ -149,6 +153,21 @@ const tidur = ms => new Promise(r => setTimeout(r, ms));
 function catatGalat(t) {
   gagalKirim = t; segarkan();
   setTimeout(() => { if (gagalKirim === t) { gagalKirim = ''; segarkan(); } }, 5000);
+}
+const WARNA = ['#0f4c4a', '#2b3a8a', '#4f4a10', '#5a2f7a', '#1d5a2c', '#7a4a14', '#1c4f7a', '#4a4a55'];
+let namaSaya = '', warnaSaya = 0, siapTrack = false, sudahLacak = false;
+const anggota = () => Object.entries(ch ? ch.presenceState() : {}).map(([id, v]) => ({ id, n: String((v[0] || {}).n || ''), c: (v[0] || {}).c }));
+function lacak() {
+  if (sudahLacak || !ch) return;
+  sudahLacak = true;
+  const dipakai = new Set(anggota().filter(a => a.id !== saya).map(a => a.c));
+  let c = 0; while (dipakai.has(c) && c < WARNA.length - 1) c++;
+  warnaSaya = c;
+  ch.track({ n: namaSaya, c });
+}
+function daftarOnline() {
+  const n = anggota().filter(a => a.id !== saya).map(a => a.n || 'Tamu').join(', ');
+  return n ? 'Online: Anda, ' + n : '';
 }
 let tmrKode = null;
 function tampilKode(lihat) {
@@ -220,9 +239,10 @@ function pasangDc(d) {
   };
 }
 
-function bubleBerkas(milikku) {
+function bubleBerkas(milikku, w = {}) {
   const el = document.createElement('div');
   el.className = 'gelembung berkas' + (milikku ? ' saya' : '');
+  if (!milikku && Number.isInteger(w.c) && WARNA[w.c]) el.style.background = WARNA[w.c];
   $('chat').append(el);
   return { set(teks, aksi = [], unduh = null) {
     el.replaceChildren();
@@ -243,7 +263,7 @@ function berhentiBerkas(teks) {
 function kendali(m) {
   const buka_ = () => dc && dc.readyState === 'open';
   if (m.t === 'tawar') {
-    const id = m.id, n = Number(m.ukuran) || 0, b = bubleBerkas(false);
+    const id = m.id, n = Number(m.ukuran) || 0, w = anggota().find(a => a.id === lawan) || {}, b = bubleBerkas(false, w);
     const nama = String(m.nama).replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').slice(0, 120) || 'berkas';
     const jawab = ya => { if (buka_()) dc.send(JSON.stringify({ t: ya ? 'ya' : 'tidak', id })); };
     if (n > MAKS || terimaan) {
@@ -251,7 +271,7 @@ function kendali(m) {
       b.set(nama + ' (' + ukuran(n) + ') ditolak otomatis: ' + (n > MAKS ? 'terlalu besar.' : 'masih menerima file lain.'));
       return;
     }
-    b.set('Lawan ingin mengirim ' + nama + ' (' + ukuran(n) + ').', [
+    b.set((w.n || 'Lawan') + ' ingin mengirim ' + nama + ' (' + ukuran(n) + ').', [
       ['Terima', () => {
         if (terimaan) return;
         if (!buka_()) return b.set('Koneksi terputus.');
@@ -308,6 +328,10 @@ async function masuk(mentah) {
   const kode = normal(mentah);
   if (kode.length !== 12) { $('galat').textContent = 'Kode harus 12 huruf atau angka.'; return; }
   $('galat').textContent = '';
+  const ketik = $('namaku').value.trim().slice(0, 20);
+  if (ketik) { try { localStorage.setItem('namaku', ketik); } catch {} }
+  namaSaya = ketik || 'Tamu ' + saya.slice(0, 2).toUpperCase();
+  siapTrack = sudahLacak = false;
   $('buat').disabled = $('gabung').disabled = true;
   try {
     const nama = await turunkan(kode);
@@ -324,13 +348,14 @@ async function masuk(mentah) {
     });
     ch.on('broadcast', { event: 's' }, ({ payload }) => { rantaiTerima = rantaiTerima.then(() => terimaSinyal(payload)).catch(() => {}); });
     ch.on('presence', { event: 'sync' }, () => {
+      if (siapTrack) lacak();
       const lama = jumlah; jumlah = Object.keys(ch.presenceState()).length;
       if (lama < 2 && jumlah >= 2) tutupQr();
       mulaiP2P(); segarkan();
     });
     ch.on('presence', { event: 'leave' }, ({ key }) => { if (key === lawan) { tutupP2P(); segarkan(); } });
     ch.subscribe(async s => {
-      if (s === 'SUBSCRIBED') await ch.track({ t: Date.now() });
+      if (s === 'SUBSCRIBED') { siapTrack = true; setTimeout(lacak, 700); }
       else if (s === 'CHANNEL_ERROR' || s === 'TIMED_OUT') $('status').textContent = 'Koneksi bermasalah. Muat ulang halaman.';
     });
   } catch (e) {
@@ -350,7 +375,7 @@ async function kirim() {
   const isi = $('isi').value.trim();
   if (!isi || !ch || jumlah < 2) return;
   $('tombol').disabled = true;
-  const m = { t: isi, q: kutip.slice(0, 100), w: Date.now() };
+  const m = { t: isi, q: kutip.slice(0, 100), w: Date.now(), n: namaSaya, c: warnaSaya };
   try {
     const hasil = await ch.send({ type: 'broadcast', event: 'p', payload: await tutup(m) });
     if (hasil !== 'ok') throw new Error('server menolak');
@@ -383,7 +408,12 @@ $('salin').onclick = async () => {
   setTimeout(() => $('salin').textContent = 'Salin tautan', 2000);
 };
 addEventListener('hashchange', () => { const k = normal(location.hash); if (k && k !== kodeAktif) masuk(k); });
-if (normal(location.hash)) masuk(location.hash);
+let tersimpan = ''; try { tersimpan = localStorage.getItem('namaku') || ''; } catch {}
+$('namaku').value = tersimpan;
+if (normal(location.hash)) {
+  if (tersimpan) masuk(location.hash);
+  else { $('masukKode').value = location.hash.slice(1); $('namaku').focus(); }
+}
 </script>
 </body>
 </html>
