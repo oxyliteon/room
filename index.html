@@ -25,8 +25,10 @@ input:focus, textarea:focus { outline: none; border-color: #c81e45 }
 .atau { text-align: center; font-size: .85rem; color: #9e8a90 }
 #galat { min-height: 1.2em; text-align: center; font-size: .85rem; color: #ff9db0 }
 #ruang { flex: 1; display: flex; flex-direction: column; min-height: 0 }
-.bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 12px; border-bottom: 1px solid #3a2229 }
-#kode { font-weight: 600; letter-spacing: .05em; overflow-wrap: anywhere; cursor: pointer; user-select: none; padding: 6px 4px; flex: 1; min-height: 32px }
+.bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 12px; border-bottom: 1px solid #3a2229; cursor: pointer }
+.bar > * { transition: opacity .25s ease }
+.bar.samar > * { opacity: 0; pointer-events: none; user-select: none }
+#kode { font-weight: 600; letter-spacing: .05em; overflow-wrap: anywhere; user-select: none; padding: 6px 4px; flex: 1; min-height: 32px }
 #keluar { padding: 6px 8px }
 #keluar svg { display: block; width: 18px; height: 18px; stroke: currentColor; fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round }
 #qr { display: grid; justify-items: center; gap: 6px; padding: 12px; border-bottom: 1px solid #3a2229; font-size: .85rem; color: #e9cfd5 }
@@ -63,8 +65,8 @@ small { font-size: .7rem; opacity: .6 }
   </section>
 
   <section id="ruang" hidden>
-    <div class="bar">
-      <span id="kode" role="button" tabindex="0" aria-label="Sembunyikan kode"></span>
+    <div class="bar" id="bar" tabindex="0" aria-label="Sembunyikan kode dan menu">
+      <span id="kode"></span>
       <span><button class="pelan" id="tampilQr">Tampilkan QR</button><button class="pelan" id="salin">Salin tautan</button><button class="pelan" id="keluar" title="Keluar" aria-label="Keluar"><svg viewBox="0 0 24 24"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg></button></span>
     </div>
     <div id="qr" hidden><div id="qrGambar"></div><span>Pindai dengan kamera HP untuk masuk ke ruang ini.</span></div>
@@ -169,14 +171,14 @@ function daftarOnline() {
   const n = anggota().filter(a => a.id !== saya).map(a => a.n || 'Tamu').join(', ');
   return n ? 'Online: Anda, ' + n : '';
 }
-let tmrKode = null;
-function tampilKode(lihat) {
-  clearTimeout(tmrKode);
-  const k = $('kode');
-  k.textContent = lihat ? cantik(kodeAktif) : '';
-  k.dataset.lihat = lihat ? '1' : '';
-  k.setAttribute('aria-label', lihat ? 'Sembunyikan kode' : 'Tampilkan kode');
-  if (lihat) tmrKode = setTimeout(() => tampilKode(false), 3000);
+let tmrBar = null;
+function tampilBar(lihat) {
+  clearTimeout(tmrBar);
+  const bar = $('bar');
+  bar.classList.toggle('samar', !lihat);
+  bar.dataset.lihat = lihat ? '1' : '';
+  bar.setAttribute('aria-label', lihat ? 'Sembunyikan kode dan menu' : 'Tampilkan kode dan menu');
+  if (lihat) tmrBar = setTimeout(() => tampilBar(false), 3000);
 }
 function tutupQr() {
   $('qr').hidden = true; $('qrGambar').replaceChildren(); $('tampilQr').textContent = 'Tampilkan QR';
@@ -338,7 +340,8 @@ async function masuk(mentah) {
     tutupP2P(); if (ch) await sb.removeChannel(ch);
     kodeAktif = kode; jumlah = 1; gagalKirim = '';
     history.replaceState(null, '', '#' + cantik(kode));
-    tampilKode(true);
+    $('kode').textContent = cantik(kode);
+    tampilBar(true);
     $('chat').replaceChildren(); setKutip();
     $('depan').hidden = true; $('ruang').hidden = false;
     segarkan();
@@ -364,7 +367,7 @@ async function masuk(mentah) {
   $('buat').disabled = $('gabung').disabled = false;
 }
 async function keluar() {
-  clearTimeout(tmrKode);
+  clearTimeout(tmrBar);
   tutupP2P(); if (ch) await sb.removeChannel(ch);
   ch = null; kunci = null; kodeAktif = '';
   history.replaceState(null, '', location.pathname);
@@ -389,8 +392,18 @@ $('buat').onclick = () => masuk(buatKode());
 $('gabung').onclick = () => masuk($('masukKode').value);
 $('masukKode').onkeydown = e => { if (e.key === 'Enter') $('gabung').click(); };
 $('keluar').onclick = keluar;
-$('kode').onclick = () => tampilKode(!$('kode').dataset.lihat);
-$('kode').onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); $('kode').click(); } };
+$('bar').onclick = e => {
+  if (!$('bar').dataset.lihat) return tampilBar(true);
+  if (e.target.closest('#keluar')) return;
+  if (e.target.closest('button')) return tampilBar(true);
+  tampilBar(false);
+};
+$('bar').onkeydown = e => {
+  if ((e.key === 'Enter' || e.key === ' ') && !e.target.closest('button')) {
+    e.preventDefault();
+    tampilBar(!$('bar').dataset.lihat);
+  }
+};
 $('tampilQr').onclick = () => {
   if (!$('qr').hidden) return tutupQr();
   const q = qrcode(0, 'M'); q.addData(location.href); q.make();
