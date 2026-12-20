@@ -120,6 +120,15 @@ async function buka(p) {
   return JSON.parse(dec.decode(buf));
 }
 
+const WARNA = ['#0f4c4a', '#2b3a8a', '#4f4a10', '#5a2f7a', '#1d5a2c', '#7a4a14', '#1c4f7a', '#4a4a55'];
+const petaWarna = new Map();
+function warnaUser(m) {
+  const k = m.u || m.n || '';
+  if (!k) return WARNA[Number.isInteger(m.c) ? m.c % WARNA.length : 0];
+  if (!petaWarna.has(k)) petaWarna.set(k, petaWarna.size % WARNA.length);
+  return WARNA[petaWarna.get(k)];
+}
+
 function setKutip(teks) {
   kutip = teks || '';
   $('kutipan').hidden = !teks;
@@ -129,7 +138,7 @@ function tambah(m, milikku) {
   const el = document.createElement('div');
   el.className = 'gelembung' + (milikku ? ' saya' : '');
   const buat = (tag, teks) => { const x = document.createElement(tag); x.textContent = teks; el.append(x); };
-  if (!milikku && Number.isInteger(m.c) && WARNA[m.c]) el.style.background = WARNA[m.c];
+  if (!milikku) el.style.background = warnaUser(m);
   if (!milikku && m.n) { buat('div', String(m.n).slice(0, 20)); el.lastChild.className = 'nama'; }
   if (m.q) buat('blockquote', m.q);
   buat('p', m.t);
@@ -139,12 +148,14 @@ function tambah(m, milikku) {
   $('chat').scrollTop = $('chat').scrollHeight;
 }
 function segarkan() {
-  const sepi = jumlah < 2, siap = !!dc && dc.readyState === 'open';
+  const sepi = jumlah < 2, ramai = jumlah >= 3, siap = !ramai && !!dc && dc.readyState === 'open';
   $('tombol').disabled = sepi;
+  $('lampir').hidden = ramai;
   $('lampir').disabled = !siap || !!kirimanAktif;
   $('status').textContent = gagalKirim || (sepi ? 'Menunggu lawan bicara bergabung. Pesan hanya terkirim saat dua orang online.'
+    : ramai ? daftarOnline()
     : gagalP2P ? 'Jalur file gagal tersambung (jaringan mungkin memblokir koneksi langsung). Chat tetap berfungsi.'
-    : (!siap && jumlah === 2) ? 'Menyambungkan jalur file…' : daftarOnline());
+    : !siap ? 'Menyambungkan jalur file…' : daftarOnline());
 }
 
 // ---- Jalur langsung (WebRTC) untuk kirim file; sinyal lewat channel yang sama, terenkripsi ----
@@ -159,7 +170,6 @@ function catatGalat(t) {
   gagalKirim = t; segarkan();
   setTimeout(() => { if (gagalKirim === t) { gagalKirim = ''; segarkan(); } }, 5000);
 }
-const WARNA = ['#0f4c4a', '#2b3a8a', '#4f4a10', '#5a2f7a', '#1d5a2c', '#7a4a14', '#1c4f7a', '#4a4a55'];
 let namaSaya = '', warnaSaya = 0, siapTrack = false, sudahLacak = false;
 const anggota = () => Object.entries(ch ? ch.presenceState() : {}).map(([id, v]) => ({ id, n: String((v[0] || {}).n || ''), c: (v[0] || {}).c }));
 function lacak() {
@@ -210,7 +220,8 @@ function siapkanPc(idLawan, penawar) {
 }
 function mulaiP2P() {
   const lain = Object.keys(ch.presenceState()).filter(k => k !== saya);
-  if (lain.length !== 1 || (pc && lawan === lain[0])) return;
+  if (lain.length !== 1) { if (pc) { tutupP2P(); gagalP2P = false; } return; }
+  if (pc && lawan === lain[0]) return;
   siapkanPc(lain[0], saya < lain[0]);
 }
 function tutupP2P() {
@@ -223,7 +234,7 @@ function tutupP2P() {
 async function alirAntri() { for (const c of antri.splice(0)) await pc.addIceCandidate(c).catch(() => {}); }
 async function terimaSinyal(payload) {
   let m; try { m = await buka(payload); } catch { return; }
-  if (!m.from || m.from === saya) return;
+  if (!m.from || m.from === saya || jumlah >= 3) return;
   if (m.k === 'offer') {
     if (!pc || lawan !== m.from) siapkanPc(m.from, false);
     await pc.setRemoteDescription(m.d); await alirAntri();
@@ -247,7 +258,7 @@ function pasangDc(d) {
 function bubleBerkas(milikku, w = {}) {
   const el = document.createElement('div');
   el.className = 'gelembung berkas' + (milikku ? ' saya' : '');
-  if (!milikku && Number.isInteger(w.c) && WARNA[w.c]) el.style.background = WARNA[w.c];
+  if (!milikku) el.style.background = warnaUser({ u: w.id, n: w.n, c: w.c });
   $('chat').append(el);
   return { set(teks, aksi = [], unduh = null) {
     el.replaceChildren();
@@ -341,7 +352,8 @@ async function masuk(mentah) {
   try {
     const nama = await turunkan(kode);
     tutupP2P(); if (ch) await sb.removeChannel(ch);
-    kodeAktif = kode; jumlah = 1; gagalKirim = '';
+    petaWarna.clear();
+    kodeAktif = kode; jumlah = 1; gagalKirim = ''; gagalP2P = false;
     history.replaceState(null, '', '#' + cantik(kode));
     $('kode').textContent = cantik(kode);
     tampilBar(true);
@@ -372,6 +384,7 @@ async function masuk(mentah) {
 async function keluar() {
   clearTimeout(tmrBar);
   tutupP2P(); if (ch) await sb.removeChannel(ch);
+  petaWarna.clear();
   ch = null; kunci = null; kodeAktif = '';
   history.replaceState(null, '', location.pathname);
   $('ruang').hidden = true; tutupQr(); $('depan').hidden = false; $('masukKode').value = '';
@@ -381,7 +394,7 @@ async function kirim() {
   const isi = $('isi').value.trim();
   if (!isi || !ch || jumlah < 2) return;
   $('tombol').disabled = true;
-  const m = { t: isi, q: kutip.slice(0, 100), w: Date.now(), n: namaSaya, c: warnaSaya };
+  const m = { t: isi, q: kutip.slice(0, 100), w: Date.now(), n: namaSaya, u: saya, c: warnaSaya };
   try {
     const hasil = await ch.send({ type: 'broadcast', event: 'p', payload: await tutup(m) });
     if (hasil !== 'ok') throw new Error('server menolak');
