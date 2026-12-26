@@ -23,15 +23,16 @@ button:disabled { opacity: .4; cursor: default }
 button.pelan { background: none; color: #ff6b88; height: auto; padding: 4px 8px; font-size: .8rem }
 input, textarea { font: inherit; background: #0d0a0c; color: #f1e9eb; border: 1px solid #3a2229; border-radius: 22px; padding: 10px 16px; width: 100% }
 input:focus, textarea:focus { outline: none; border-color: #c81e45 }
-#depan { margin: auto; display: grid; gap: 14px; width: min(340px, 90%) }
+#sapa, #depan { margin: auto; display: grid; gap: 14px; width: min(340px, 90%) }
+#sapa, #depan input { text-align: center }
 #depan input { text-align: center; letter-spacing: .06em }
 .atau { text-align: center; font-size: .85rem; color: #9e8a90 }
-#galat { min-height: 1.2em; text-align: center; font-size: .85rem; color: #ff9db0 }
+#galatSapa, #galat { min-height: 1.2em; text-align: center; font-size: .85rem; color: #ff9db0 }
 #ruang { flex: 1; display: flex; flex-direction: column; min-height: 0 }
 .bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 12px; border-bottom: 1px solid #3a2229; cursor: pointer }
 .bar > * { transition: opacity .25s ease }
 .bar.samar > * { opacity: 0; pointer-events: none; user-select: none }
-#kode { font-weight: 600; letter-spacing: .05em; overflow-wrap: anywhere; user-select: none; padding: 6px 4px; flex: 1; min-height: 32px }
+#kode { font-weight: 600; letter-spacing: .05em; overflow-wrap: anywhere; user-select: none; padding: 6px 4px; min-height: 32px; height: auto; background: none; color: inherit; border-radius: 6px; text-align: left; min-width: 0 }
 #keluar { padding: 6px 8px }
 #keluar svg { display: block; width: 18px; height: 18px; stroke: currentColor; fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round }
 #qr { display: grid; justify-items: center; gap: 6px; padding: 12px; border-bottom: 1px solid #3a2229; font-size: .85rem; color: #e9cfd5 }
@@ -58,8 +59,15 @@ small { font-size: .7rem; opacity: .6 }
 <main>
   <header><h1>Ruang Sorin</h1><p class="sub">Obrolan terenkripsi. Tidak ada akun, tidak ada riwayat.</p></header>
 
-  <section id="depan">
-    <input id="namaku" maxlength="20" placeholder="Nama panggilan (opsional)" autocomplete="off">
+  <section id="sapa" hidden>
+    <label for="namaBaru">Halo! Tulis nama atau ID Anda dulu.</label>
+    <input id="namaBaru" maxlength="20" placeholder="Nama atau ID" autocomplete="off">
+    <button id="lanjut">Lanjut</button>
+    <p id="galatSapa" role="alert"></p>
+  </section>
+
+  <section id="depan" hidden>
+    <input id="namaku" maxlength="20" placeholder="Nama atau ID Anda" aria-label="Nama atau ID Anda" autocomplete="off">
     <button id="buat">Buat ruang baru</button>
     <p class="atau">atau masuk dengan kode</p>
     <input id="masukKode" placeholder="xxxx-xxxx-xxxx" autocomplete="off" autocapitalize="off" spellcheck="false">
@@ -69,7 +77,7 @@ small { font-size: .7rem; opacity: .6 }
 
   <section id="ruang" hidden>
     <div class="bar" id="bar" tabindex="0" aria-label="Sembunyikan kode dan menu">
-      <span id="kode"></span>
+      <button id="kode" title="Ketuk untuk menyalin kode"></button>
       <span><button class="pelan" id="tampilQr">Tampilkan QR</button><button class="pelan" id="salin">Salin tautan</button><button class="pelan" id="keluar" title="Keluar" aria-label="Keluar"><svg viewBox="0 0 24 24"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg></button></span>
     </div>
     <div id="qr" hidden><div id="qrGambar"></div><span>Pindai dengan kamera HP untuk masuk ke ruang ini.</span></div>
@@ -345,8 +353,9 @@ async function masuk(mentah) {
   if (kode.length !== 12) { $('galat').textContent = 'Kode harus 12 huruf atau angka.'; return; }
   $('galat').textContent = '';
   const ketik = $('namaku').value.trim().slice(0, 20);
-  if (ketik) { try { localStorage.setItem('namaku', ketik); } catch {} }
-  namaSaya = ketik || 'Tamu ' + saya.slice(0, 2).toUpperCase();
+  if (!ketik) { $('galat').textContent = 'Tulis nama atau ID Anda dulu.'; $('namaku').focus(); return; }
+  simpanNama(ketik);
+  namaSaya = ketik;
   siapTrack = sudahLacak = false;
   $('buat').disabled = $('gabung').disabled = true;
   try {
@@ -355,6 +364,7 @@ async function masuk(mentah) {
     petaWarna.clear();
     kodeAktif = kode; jumlah = 1; gagalKirim = ''; gagalP2P = false;
     history.replaceState(null, '', '#' + cantik(kode));
+    clearTimeout(tmrSalin);
     $('kode').textContent = cantik(kode);
     tampilBar(true);
     $('chat').replaceChildren(); setKutip();
@@ -404,6 +414,27 @@ async function kirim() {
   finally { segarkan(); }
 }
 
+function simpanNama(n) { try { localStorage.setItem('namaku', n); } catch {} }
+function lanjut() {
+  const n = $('namaBaru').value.trim().slice(0, 20);
+  if (!n) { $('galatSapa').textContent = 'Nama atau ID belum diisi.'; $('namaBaru').focus(); return; }
+  simpanNama(n);
+  $('namaku').value = n;
+  $('sapa').hidden = true; $('depan').hidden = false;
+  if (normal(location.hash)) { $('masukKode').value = location.hash.slice(1); masuk(location.hash); }
+}
+let tmrSalin = null;
+$('kode').onclick = async () => {
+  if (!$('bar').dataset.lihat) return; // ketukan pertama hanya menampilkan bar
+  const teks = cantik(kodeAktif);
+  let hasil = 'Kode tersalin';
+  try { await navigator.clipboard.writeText(teks); } catch { hasil = 'Gagal menyalin'; }
+  clearTimeout(tmrSalin);
+  $('kode').textContent = hasil;
+  tmrSalin = setTimeout(() => $('kode').textContent = kodeAktif ? cantik(kodeAktif) : '', 1500);
+};
+$('lanjut').onclick = lanjut;
+$('namaBaru').onkeydown = e => { if (e.key === 'Enter') lanjut(); };
 $('buat').onclick = () => masuk(buatKode());
 $('gabung').onclick = () => masuk($('masukKode').value);
 $('masukKode').onkeydown = e => { if (e.key === 'Enter') $('gabung').click(); };
@@ -436,12 +467,13 @@ $('salin').onclick = async () => {
   catch { $('salin').textContent = 'Salin manual dari alamat'; }
   setTimeout(() => $('salin').textContent = 'Salin tautan', 2000);
 };
-addEventListener('hashchange', () => { const k = normal(location.hash); if (k && k !== kodeAktif) masuk(k); });
+addEventListener('hashchange', () => { if (!$('sapa').hidden) return; const k = normal(location.hash); if (k && k !== kodeAktif) masuk(k); });
 let tersimpan = ''; try { tersimpan = localStorage.getItem('namaku') || ''; } catch {}
-$('namaku').value = tersimpan;
-if (normal(location.hash)) {
-  if (tersimpan) masuk(location.hash);
-  else { $('masukKode').value = location.hash.slice(1); $('namaku').focus(); }
+$('namaku').value = tersimpan.trim();
+if (!tersimpan.trim()) { $('sapa').hidden = false; $('namaBaru').focus(); }
+else {
+  $('depan').hidden = false;
+  if (normal(location.hash)) masuk(location.hash);
 }
 </script>
 </body>
